@@ -94,15 +94,21 @@
   <!-- Buttons -->
   <div class="flex gap-3 w-full max-w-sm">
     <button id="create-btn"
-      class="flex-1 bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white font-semibold rounded-xl py-3 text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+      class="w-full bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white font-semibold rounded-xl py-3 text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
       disabled>
       Create Video
     </button>
-    <a id="download-btn"
-      class="hidden flex-1 bg-green-600 hover:bg-green-700 active:bg-green-800 text-white font-semibold rounded-xl py-3 text-sm text-center transition-colors"
-      download="reel">
-      Download
-    </a>
+    <div id="action-btns" class="hidden w-full flex gap-3">
+      <a id="download-btn"
+        class="flex-1 bg-green-600 hover:bg-green-700 active:bg-green-800 text-white font-semibold rounded-xl py-3 text-sm text-center transition-colors"
+        download="reel">
+        Download
+      </a>
+      <button id="clear-btn"
+        class="bg-zinc-700 hover:bg-zinc-600 active:bg-zinc-500 text-white font-semibold rounded-xl py-3 px-6 text-sm transition-colors">
+        Clear
+      </button>
+    </div>
   </div>
 
   <p id="webm-note" class="hidden text-xs text-zinc-500 mt-3 max-w-sm text-center">
@@ -208,27 +214,13 @@
 
     // Returns effect params for a slide based on elapsed [0..1]
     function effectParams(effect, t, slideIndex) {
-      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-      const dir = dirs[slideIndex % dirs.length];
-      
-      if (effect === 'snap-zoom') {
-        const ease = 1 - Math.pow(1 - t, 4);
-        const scale = 1.3 - (0.25 * ease) + (0.05 * t); 
+      if (effect === 'zoom-in') {
+        const scale = 1.0 + 0.15 * t;
         return { scale, panX: 0, panY: 0, alpha: 1 };
       }
-      if (effect === 'pulse') {
-        const pump = Math.sin(t * Math.PI) * 0.15;
-        const scale = 1.1 + pump;
-        return { scale, panX: dir[0] * canvas.width * 0.05 * t, panY: dir[1] * canvas.height * 0.05 * t, alpha: 1 };
-      }
-      if (effect === 'flash') {
-        const scale = 1.05 + 0.1 * t;
+      if (effect === 'zoom-out') {
+        const scale = 1.15 - 0.15 * t;
         return { scale, panX: 0, panY: 0, alpha: 1 };
-      }
-      if (effect === 'kenburns') {
-        const scale = 1 + 0.08 * t;
-        const maxPan = canvas.width * 0.04;
-        return { scale, panX: dir[0] * maxPan * t, panY: dir[1] * maxPan * t, alpha: 1 };
       }
       
       return { scale: 1, panX: 0, panY: 0, alpha: 1 };
@@ -267,7 +259,7 @@
 
       // UI state
       createBtn.disabled = true;
-      downloadBtn.classList.add('hidden');
+      document.getElementById('action-btns').classList.add('hidden');
       progressWrap.classList.remove('hidden');
       progressBar.style.width = '0%';
 
@@ -344,7 +336,7 @@
           progressLbl.textContent = `Recording slide ${slideIdx + 1} of ${photos.length}…`;
 
           // Determine effect dynamically based on index to keep it fast paced
-          const effects = ['snap-zoom', 'pulse', 'flash', 'kenburns'];
+          const effects = ['zoom-in', 'zoom-out'];
           const currentEffect = effects[slideIdx % effects.length];
           const nextEffect = effects[(slideIdx + 1) % effects.length];
 
@@ -366,13 +358,6 @@
           }
 
           ctx.globalAlpha = 1;
-
-          // Flash effect cut overlay
-          if (currentEffect === 'flash' && t < 0.15 && slideIdx > 0) {
-            const flashAlpha = 1 - (t / 0.15);
-            ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
-            ctx.fillRect(0, 0, W, H);
-          }
 
           if (elapsed >= slideDuration) {
             slideIdx++;
@@ -397,8 +382,27 @@
       const url = URL.createObjectURL(blob);
       downloadBtn.href = url;
       downloadBtn.download = `reel.${ext}`;
-      downloadBtn.classList.remove('hidden');
+      
+      createBtn.classList.add('hidden');
+      document.getElementById('action-btns').classList.remove('hidden');
       createBtn.disabled = false;
+    });
+
+    document.getElementById('clear-btn').addEventListener('click', () => {
+      photos = [];
+      renderThumbs();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      
+      progressWrap.classList.add('hidden');
+      formatBadge.classList.add('hidden');
+      document.getElementById('action-btns').classList.add('hidden');
+      createBtn.classList.remove('hidden');
+      createBtn.disabled = true;
+      
+      if (downloadBtn.href) {
+        URL.revokeObjectURL(downloadBtn.href);
+      }
+      downloadBtn.href = '';
     });
   </script>
 </body>
