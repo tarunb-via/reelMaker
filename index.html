@@ -276,7 +276,10 @@
       const tracks = [...canvasStream.getTracks()];
       
       // Randomly select one of the available local music files
-      const availableTracks = ['music1.mp3', 'music2.mp3'];
+      const availableTracks = [
+        'music1.m4a', 'music2.m4a', 'music3.m4a', 
+        'music4.m4a', 'music5.m4a', 'music6.m4a', 'music7.m4a'
+      ];
       const selectedAudio = availableTracks[Math.floor(Math.random() * availableTracks.length)];
       
       // Attempt to load and merge audio using Web Audio API for consistency
