@@ -76,6 +76,8 @@
   <!-- Thumbnails -->
   <div id="thumb-list" class="flex flex-wrap gap-2 w-full max-w-sm mb-5 min-h-[0px]"></div>
 
+  <audio id="audio-player" class="hidden"></audio>
+
   <!-- Format badge -->
   <div id="format-badge" class="hidden w-full max-w-sm mb-3">
     <span id="format-text" class="text-xs bg-zinc-800 text-zinc-300 rounded-full px-3 py-1"></span>
@@ -120,6 +122,10 @@
     const thumbList = document.getElementById('thumb-list');
     const createBtn = document.getElementById('create-btn');
     const downloadBtn = document.getElementById('download-btn');
+    
+    // Audio element
+    const audioPlayer = document.getElementById('audio-player');
+
     const progressWrap = document.getElementById('progress-wrap');
     const progressBar = document.getElementById('progress-bar-inner');
     const progressLbl = document.getElementById('progress-label');
@@ -266,8 +272,55 @@
       progressBar.style.width = '0%';
 
       const chunks = [];
-      const stream = canvas.captureStream(FPS);
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
+      const canvasStream = canvas.captureStream(FPS);
+      const tracks = [...canvasStream.getTracks()];
+      
+      // Randomly select one of the available local music files
+      const availableTracks = ['music1.mp3', 'music2.mp3'];
+      const selectedAudio = availableTracks[Math.floor(Math.random() * availableTracks.length)];
+      
+      // Attempt to load and merge audio using Web Audio API for consistency
+      if (selectedAudio) {
+        audioPlayer.src = selectedAudio;
+        try {
+          await new Promise((resolve, reject) => {
+            audioPlayer.onloadedmetadata = resolve;
+            audioPlayer.onerror = reject;
+            audioPlayer.load();
+          });
+          
+          audioPlayer.play();
+          
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          if (!window.sharedAudioCtx) window.sharedAudioCtx = new AudioContext(); 
+          const ctx = window.sharedAudioCtx;
+          
+          if (ctx.state === 'suspended') await ctx.resume();
+
+          // Initialize the source node exactly once for this audio element
+          if (!audioPlayer.sourceNode) {
+            audioPlayer.sourceNode = ctx.createMediaElementSource(audioPlayer);
+          }
+          
+          const dest = ctx.createMediaStreamDestination();
+          
+          // Disconnect from previous destinations to prevent duplication, then route it
+          audioPlayer.sourceNode.disconnect();
+          audioPlayer.sourceNode.connect(dest);
+          // Removed connection to ctx.destination so it processes silently
+
+          const audioTracks = dest.stream.getAudioTracks();
+          if (audioTracks.length > 0) {
+            tracks.push(audioTracks[0]);
+          }
+          
+        } catch (err) {
+          console.warn("Failed to load audio track", err);
+        }
+      }
+
+      const combinedStream = new MediaStream(tracks);
+      const recorder = new MediaRecorder(combinedStream, mimeType ? { mimeType } : {});
       recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
 
       await new Promise(resolve => {
@@ -323,6 +376,7 @@
             slideStart = now;
             if (slideIdx >= photos.length) {
               recorder.stop();
+              audioPlayer.pause();
               progressBar.style.width = '100%';
               progressLbl.textContent = 'Done!';
               return;
