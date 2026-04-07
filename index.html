@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Reel Maker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      background: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    #drop-zone.drag-over {
+      border-color: #a855f7;
+      background: rgba(168, 85, 247, 0.08);
+    }
+
+    .thumb-wrap {
+      position: relative;
+    }
+
+    .thumb-wrap .remove-btn {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      background: rgba(0, 0, 0, 0.7);
+      border-radius: 50%;
+      width: 22px;
+      height: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+    }
+
+    .thumb-wrap img {
+      width: 80px;
+      height: 80px;
+      object-fit: cover;
+      border-radius: 8px;
+      display: block;
+    }
+
+    #progress-bar-inner {
+      transition: width 0.2s;
+    }
+
+    #canvas-preview {
+      display: none;
+    }
+  </style>
+</head>
+
+<body class="min-h-screen flex flex-col items-center px-4 py-8">
+
+  <h1 class="text-2xl font-bold mb-1 tracking-tight">Reel Maker</h1>
+  <p class="text-zinc-400 text-sm mb-6">Photos → video, in your browser</p>
+
+  <!-- Drop zone -->
+  <div id="drop-zone"
+    class="w-full max-w-sm border-2 border-dashed border-zinc-700 rounded-2xl flex flex-col items-center justify-center py-10 px-4 mb-4 cursor-pointer transition-colors">
+    <svg class="w-10 h-10 text-zinc-600 mb-3" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round"
+        d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+    </svg>
+    <p class="text-zinc-400 text-sm text-center">Tap to pick photos<br><span class="text-zinc-600">or drag & drop
+        here</span></p>
+    <input id="file-input" type="file" multiple accept="image/*" class="hidden" />
+  </div>
+
+  <!-- Thumbnails -->
+  <div id="thumb-list" class="flex flex-wrap gap-2 w-full max-w-sm mb-5 min-h-[0px]"></div>
+
+  <!-- Format badge -->
+  <div id="format-badge" class="hidden w-full max-w-sm mb-3">
+    <span id="format-text" class="text-xs bg-zinc-800 text-zinc-300 rounded-full px-3 py-1"></span>
+  </div>
+
+  <!-- Progress -->
+  <div id="progress-wrap" class="hidden w-full max-w-sm mb-4">
+    <p id="progress-label" class="text-sm text-zinc-400 mb-2">Preparing…</p>
+    <div class="w-full bg-zinc-800 rounded-full h-2">
+      <div id="progress-bar-inner" class="bg-purple-500 h-2 rounded-full w-0"></div>
+    </div>
+  </div>
+
+  <!-- Buttons -->
+  <div class="flex gap-3 w-full max-w-sm">
+    <button id="create-btn"
+      class="flex-1 bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white font-semibold rounded-xl py-3 text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+      disabled>
+      Create Video
+    </button>
+    <a id="download-btn"
+      class="hidden flex-1 bg-green-600 hover:bg-green-700 active:bg-green-800 text-white font-semibold rounded-xl py-3 text-sm text-center transition-colors"
+      download="reel">
+      Download
+    </a>
+  </div>
+
+  <p id="webm-note" class="hidden text-xs text-zinc-500 mt-3 max-w-sm text-center">
+    Exported as WebM — upload directly to Instagram on Android. Desktop users: Instagram accepts WebM on web too.
+  </p>
+
+  <!-- Hidden canvas used for rendering -->
+  <canvas id="canvas-preview"></canvas>
+
+  <script>
+    // ── State ────────────────────────────────────────────────────────────────
+    let photos = []; // { file, url, img }
+
+    // ── Elements ─────────────────────────────────────────────────────────────
+    const dropZone = document.getElementById('drop-zone');
+    const fileInput = document.getElementById('file-input');
+    const thumbList = document.getElementById('thumb-list');
+    const createBtn = document.getElementById('create-btn');
+    const downloadBtn = document.getElementById('download-btn');
+    const progressWrap = document.getElementById('progress-wrap');
+    const progressBar = document.getElementById('progress-bar-inner');
+    const progressLbl = document.getElementById('progress-label');
+    const formatBadge = document.getElementById('format-badge');
+    const formatText = document.getElementById('format-text');
+    const webmNote = document.getElementById('webm-note');
+    const canvas = document.getElementById('canvas-preview');
+    const ctx = canvas.getContext('2d');
+
+    // ── Codec detection ───────────────────────────────────────────────────────
+    function detectMimeType() {
+      const types = [
+        'video/mp4;codecs="avc1.424028,mp4a.40.2"',
+        'video/mp4',
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+      ];
+      for (const t of types) {
+        if (MediaRecorder.isTypeSupported(t)) return t;
+      }
+      return '';
+    }
+
+    // ── Photo loading ─────────────────────────────────────────────────────────
+    function loadImage(file) {
+      return new Promise(resolve => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => resolve({ file, url, img });
+        img.src = url;
+      });
+    }
+
+    async function addFiles(files) {
+      const loaded = await Promise.all([...files].map(loadImage));
+      photos.push(...loaded);
+      renderThumbs();
+      createBtn.disabled = photos.length === 0;
+    }
+
+    function renderThumbs() {
+      thumbList.innerHTML = '';
+      photos.forEach((p, i) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'thumb-wrap';
+        const img = document.createElement('img');
+        img.src = p.url;
+        const rem = document.createElement('div');
+        rem.className = 'remove-btn';
+        rem.textContent = '×';
+        rem.onclick = () => { photos.splice(i, 1); renderThumbs(); createBtn.disabled = photos.length === 0; };
+        wrap.appendChild(img);
+        wrap.appendChild(rem);
+        thumbList.appendChild(wrap);
+      });
+    }
+
+    // ── Drop zone events ──────────────────────────────────────────────────────
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', e => addFiles(e.target.files));
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropZone.classList.remove('drag-over');
+      addFiles(e.dataTransfer.files);
+    });
+
+    // ── Canvas helpers ────────────────────────────────────────────────────────
+    function drawCover(img, x, y, w, h, scale, panX, panY) {
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      const ratio = Math.max(w / iw, h / ih);
+      const sw = iw * ratio * scale;
+      const sh = ih * ratio * scale;
+      const sx = x + (w - sw) / 2 + panX;
+      const sy = y + (h - sh) / 2 + panY;
+      ctx.drawImage(img, sx, sy, sw, sh);
+    }
+
+    // Returns effect params for a slide based on elapsed [0..1]
+    function effectParams(effect, t, slideIndex) {
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      const dir = dirs[slideIndex % dirs.length];
+      
+      if (effect === 'snap-zoom') {
+        const ease = 1 - Math.pow(1 - t, 4);
+        const scale = 1.3 - (0.25 * ease) + (0.05 * t); 
+        return { scale, panX: 0, panY: 0, alpha: 1 };
+      }
+      if (effect === 'pulse') {
+        const pump = Math.sin(t * Math.PI) * 0.15;
+        const scale = 1.1 + pump;
+        return { scale, panX: dir[0] * canvas.width * 0.05 * t, panY: dir[1] * canvas.height * 0.05 * t, alpha: 1 };
+      }
+      if (effect === 'flash') {
+        const scale = 1.05 + 0.1 * t;
+        return { scale, panX: 0, panY: 0, alpha: 1 };
+      }
+      if (effect === 'kenburns') {
+        const scale = 1 + 0.08 * t;
+        const maxPan = canvas.width * 0.04;
+        return { scale, panX: dir[0] * maxPan * t, panY: dir[1] * maxPan * t, alpha: 1 };
+      }
+      
+      return { scale: 1, panX: 0, panY: 0, alpha: 1 };
+    }
+
+    // Algorithm to determine slide duration based on photo count
+    function calculateDuration(photoCount) {
+      if (photoCount <= 1) return 3000; // Base max duration of 3 sec
+      if (photoCount >= 10) return 300; // Faster duration of 0.3 sec for many photos
+      
+      // Linear ramp: 2 photos = ~1500ms, down to 300ms
+      return 1500 - (photoCount - 2) * 150;
+    }
+
+    // ── Main recording ────────────────────────────────────────────────────────
+    createBtn.addEventListener('click', async () => {
+      if (photos.length === 0) return;
+
+      const slideDuration = calculateDuration(photos.length);
+      const W = 720;
+      const H = 1280;
+      canvas.width = W;
+      canvas.height = H;
+      const FPS = 30;
+      
+      // Fast paced slides (<= 1000ms) get harsh cuts (0ms transition)
+      const transitionMs = slideDuration <= 1000 ? 0 : 300;
+
+      const mimeType = detectMimeType();
+
+      // Show format badge
+      const isMP4 = mimeType.startsWith('video/mp4');
+      formatText.textContent = isMP4 ? 'MP4 — full compatibility' : 'WebM — Android Chrome & web Instagram';
+      formatBadge.classList.remove('hidden');
+      webmNote.classList.toggle('hidden', isMP4);
+
+      // UI state
+      createBtn.disabled = true;
+      downloadBtn.classList.add('hidden');
+      progressWrap.classList.remove('hidden');
+      progressBar.style.width = '0%';
+
+      const chunks = [];
+      const stream = canvas.captureStream(FPS);
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
+      recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+
+      await new Promise(resolve => {
+        recorder.onstop = resolve;
+        recorder.start();
+
+        let slideIdx = 0;
+        let slideStart = performance.now();
+        const totalDuration = slideDuration * photos.length;
+
+        function frame(now) {
+          const elapsed = now - slideStart;
+          const t = Math.min(elapsed / slideDuration, 1);
+
+          // Progress
+          const overall = (slideIdx * slideDuration + elapsed) / totalDuration;
+          progressBar.style.width = (overall * 100).toFixed(1) + '%';
+          progressLbl.textContent = `Recording slide ${slideIdx + 1} of ${photos.length}…`;
+
+          // Determine effect dynamically based on index to keep it fast paced
+          const effects = ['snap-zoom', 'pulse', 'flash', 'kenburns'];
+          const currentEffect = effects[slideIdx % effects.length];
+          const nextEffect = effects[(slideIdx + 1) % effects.length];
+
+          const { scale, panX, panY, alpha } = effectParams(currentEffect, t, slideIdx);
+
+          // Draw current slide
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = '#000';
+          ctx.fillRect(0, 0, W, H);
+          ctx.globalAlpha = alpha;
+          drawCover(photos[slideIdx].img, 0, 0, W, H, scale, panX, panY);
+
+          // Crossfade next slide during transition tail
+          if (slideIdx + 1 < photos.length && transitionMs > 0 && elapsed > slideDuration - transitionMs) {
+            const crossT = (elapsed - (slideDuration - transitionMs)) / transitionMs;
+            const next = effectParams(nextEffect, 0, slideIdx + 1);
+            ctx.globalAlpha = crossT;
+            drawCover(photos[slideIdx + 1].img, 0, 0, W, H, next.scale, next.panX, next.panY);
+          }
+
+          ctx.globalAlpha = 1;
+
+          // Flash effect cut overlay
+          if (currentEffect === 'flash' && t < 0.15 && slideIdx > 0) {
+            const flashAlpha = 1 - (t / 0.15);
+            ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
+            ctx.fillRect(0, 0, W, H);
+          }
+
+          if (elapsed >= slideDuration) {
+            slideIdx++;
+            slideStart = now;
+            if (slideIdx >= photos.length) {
+              recorder.stop();
+              progressBar.style.width = '100%';
+              progressLbl.textContent = 'Done!';
+              return;
+            }
+          }
+          requestAnimationFrame(frame);
+        }
+
+        requestAnimationFrame(frame);
+      });
+
+      // Build download
+      const ext = mimeType.startsWith('video/mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+      const url = URL.createObjectURL(blob);
+      downloadBtn.href = url;
+      downloadBtn.download = `reel.${ext}`;
+      downloadBtn.classList.remove('hidden');
+      createBtn.disabled = false;
+    });
+  </script>
+</body>
+
+</html>
